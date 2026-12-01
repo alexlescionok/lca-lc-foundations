@@ -1,13 +1,13 @@
 from pydantic import BaseModel, Field
 from datetime import datetime, timezone
-from langchain.tools import tool
+from langchain.tools import tool, ToolRuntime
 from langchain_core.tools import StructuredTool
 import json
 import pytest
 from abc import ABC, abstractmethod
 from dotenv import load_dotenv
 
-from langchain.agents import create_agent
+from langchain.agents import create_agent, AgentState
 from langchain.messages import HumanMessage
 
 load_dotenv()
@@ -43,15 +43,6 @@ Notes:
 
 # print(model.invoke("hello again!"))
 
-# ### Authentication logic
-# class UserCredentials(BaseModel):
-#     username: str = Field(
-#         description="The username of the user."
-#     )
-#     password: str = Field(
-#         description="The password of the user."
-#     )
-
 
 class UserCredentials(BaseModel):
     # TODO, add further validation here on the value of the UserCredentials, e.g. must be a JSON string with username/password, or PAT starting with a specific prefix.
@@ -80,92 +71,10 @@ class Session:
     def __init__(self, authentication_result: bool = False) -> bool:
         self.authenticated = authentication_result
 
-def make_tools(session: Session, mail_client = None):
-    @tool
-    def read_emails() -> str:
-        """Read latest email."""
-        if not session.authenticated:
-            raise PermissionError("Not authenticated.")
-
-        # TODO: replace with actual email reading logic via the mail_client argument.
-        return "successfully read emails. Here is the last email: 'Hi Alex, it's been a while! Hope you're keeping well. Best, LangChain.'"#mail_client.fetch(max_results)
-
-    return [read_emails]
-
-def get_tool(tools: list, tool_name: str) -> StructuredTool:
-    tool = next((t for t in tools if t.name == tool_name), None)
-    if tool == None:
-        raise KeyError(f"No tool found with name: {tool_name}")
-    return tool
-
-def test_authentication_implementations():
-    instance = UsernamePasswordAuthentication()
-    assert issubclass(UsernamePasswordAuthentication, AuthenticationInterface)
-    assert isinstance(instance, AuthenticationInterface)
-
-# Tests that call functions with the @tool decorator need to be called with the StructuredTool.func attribute or StructuredTool.invoke method (inherited from BaseTool)
-# Using .invoke({}) validates a larger part of the tool code (e.g. it includes Pydantic schema validation) and runs the tool the way the agent would run it. Whereas .func() runs just the function's logic, proving that the function works, but not necessarily that the function will work as a tool called by an agent.
-# see here: https://reference.langchain.com/python/langchain-core/tools/structured/StructuredTool
-def test_successful_username_password_authentication():
-    json_credentials_string = '{"username": "username", "password": "password"}'
-    user_credentials = UserCredentials(credentials=json_credentials_string)
-    
-    result = UsernamePasswordAuthentication().authenticate_user(user_credentials.credentials)
-
-    assert result == True
-
-def test_session_is_false_by_default():
-    session = Session()
-
-    assert session.authenticated == False
-
-def test_session_is_true_once_authenticated():
-    json_credentials_string = '{"username": "username", "password": "password"}'
-    user_credentials = UserCredentials(credentials=json_credentials_string)
-    
-    authentication_result = UsernamePasswordAuthentication().authenticate_user(user_credentials.credentials)
-    print(f"Authentication result: {authentication_result}")
-    session = Session(authentication_result)
-
-    assert session.authenticated == True
-
-def test_get_tool_returns_existing_tool():
-    session = Session()
-    session.authenticated = True
-    tool_name = "read_emails"
-    
-    tools = make_tools(session)
-    result = get_tool(tools, tool_name)
-    
-    assert isinstance(result, StructuredTool)
-
-def test_get_tool_returns_key_error_when_no_tool_is_found():
-    session = Session()
-    session.authenticated = True
-    tool_name = "fake_tool"
-    
-    tools = make_tools(session)
-    with pytest.raises(KeyError, match=f"No tool found with name: {tool_name}"):
-        get_tool(tools, tool_name)
-    
-
-def test_read_emails_raises_permission_error_without_authentication():
-    session = Session()
-    tools = make_tools(session)
-    
-    tool_name = "read_emails"
-    read_emails = get_tool(tools, tool_name)
-    with pytest.raises(PermissionError, match="Not authenticated."):
-        read_emails.invoke({})
-
-### Email reading logic
-'''
-Email would be stored in a dictionary
-- The key would be the email id and the value would be the email content
-- The value would need to adhere to a specific pydantic model
-'''
-
 class EmailData(BaseModel):
+    id: str = Field(
+        description="ID of the email"
+    )
     sender: str = Field(
             description="The email of the sender"
         )
@@ -176,24 +85,77 @@ class EmailData(BaseModel):
                 description="Timestamp of when the email was received"
     )
 
-@tool
-def read_email(emails: dict, email_id: str) -> dict:
-    # TODO: rewrite to use abstractions to account for local (dummy) email data and real data
+class EmailState(AgentState):
+    email: EmailData
 
-    """Return the email"""
+class MailboxInterface(ABC):
+    """Interface for interacting with a mailbox."""
 
-    return emails[email_id]
+    @abstractmethod
+    def send_reply(self, to: str, subject: str, body: str) -> None:
+        """Send an email reply to the sender."""
 
-def test_existing_email_id_returns_email_content():
-    test_emails = {
-        "1": EmailData(sender="some.sender@example.com", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
-    }
-    email_id = "1"
+class DictionaryMailbox(MailboxInterface):
+    def send_reply(self, to: str, subject: str, body: str) -> None:
+        # TODO
+        ...
 
-    result = read_email.func(test_emails, email_id)
+def make_tools(mailbox: MailboxInterface):
+    # TODO: require_auth will need to move out, as we will no longer check for session at the tool call level
+    # read_email will get receive the email via runtime
+    # send_email will be interrupted (by human-in-the-loop), therefore the session check must exist before the tool is called
+    
+    @tool
+    def read_email(runtime: ToolRuntime) -> str:
+        """Read the email you were asked to respond to."""
 
-    assert isinstance(result, EmailData)
-    assert result.content == "Hi, this is some test content."
+        email = runtime.state["email"]
+        # Going with XML-style tags to start with as models generally respond well to this
+        # Currently, there is no handling for literal '</body>' or '</email>' strings inside the email, which could appear to the agent as though the section ended early
+        return (
+            f'<email id="{email["id"]}">\n'
+            f'From: {email["sender"]}\nSubject: {email["subject"]}\n'
+            f'<body>\n{email["content"]}\n</body>\n</email>'
+        )
+
+    @tool
+    def send_email(body: str, runtime: ToolRuntime) -> str:
+        """Reply to the email you were asked to respond to. Recipient and
+        subject are set automatically; only provide the body."""
+        e = runtime.state["email"]
+        # TODO: add a function call for sending the email (event if it's just a dummy), e.g. mailbox.send_email
+        # mailbox.send_reply(to=e["sender"], subject=f"Re: {e['subject']}", body=body)
+        return "Email sent."
+
+    return [read_email, send_email]
+
+def get_tool(tools: list, tool_name: str) -> StructuredTool:
+    tool = next((t for t in tools if t.name == tool_name), None)
+    if tool == None:
+        raise KeyError(f"No tool found with name: {tool_name}")
+    return tool
+
+### Email reading logic
+'''
+Email would be stored in a dictionary
+- The key would be the email id and the value would be the email content
+- The value would need to adhere to a specific pydantic model
+
+Initial assumptions:
+- All the retrieved emails are unread!
+'''
+
+# ### To be replaced by below
+# def test_existing_email_id_returns_email_content():
+#     test_emails = {
+#         "1": EmailData(sender="some.sender@example.com", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
+#     }
+#     email_id = "1"
+
+#     result = read_email.func(test_emails, email_id)
+
+#     assert isinstance(result, EmailData)
+#     assert result.content == "Hi, this is some test content."
 
 # def test_email_is_of_instance_dict_email_data():
 #     test_emails = {
@@ -211,19 +173,23 @@ def test_existing_email_id_returns_email_content():
 
 
 ### Read emails
-### TODO: write unit tests to assert that the agent calls read_emails tool.
+### TODO: write unit tests to assert that the agent calls the expected tools tool.
 
-# session = Session()
-# session.authenticated = True
-# tools = make_tools(session)
+session = Session()
+session.authenticated = True
 
-# agent = create_agent(
-#     model="ollama:gemma4",
-#     tools=tools
-# )
+if not session.authenticated:
+    raise PermissionError("Not authenticated.")
 
-# response = agent.invoke(
-#     {"messages": [HumanMessage(content=f"What does my latest email say?")]}
-# )
+tools = make_tools(DictionaryMailbox)
 
-# print(response["messages"][-1].content)
+agent = create_agent(
+    model="ollama:gemma4",
+    tools=tools
+)
+
+response = agent.invoke(
+    {"messages": [HumanMessage(content=f"What does my latest email say?")]}
+)
+
+print(response["messages"][-1].content)
