@@ -10,6 +10,9 @@ from dotenv import load_dotenv
 from langchain.agents import create_agent, AgentState
 from langchain.messages import HumanMessage
 
+from langgraph.checkpoint.memory import InMemorySaver
+from langchain.agents.middleware import HumanInTheLoopMiddleware
+
 load_dotenv()
 
 
@@ -57,6 +60,8 @@ class AuthenticationInterface(ABC):
     def authenticate_user(self, credentials: UserCredentials) -> bool:
         """Authenticate user using the provided credentials."""
 
+    # TODO: if authenticated, Session.authenticated should be made True
+
 class UsernamePasswordAuthentication(AuthenticationInterface):
     def authenticate_user(self, credentials: UserCredentials) -> bool:
         """Authenticate user using the provided credentials."""
@@ -78,6 +83,9 @@ class EmailData(BaseModel):
     sender: str = Field(
             description="The email of the sender"
         )
+    subject: str = Field(
+        description="The subject of the email"
+    )
     content: str = Field(
                 description="The content of the email"
         )
@@ -113,9 +121,9 @@ def make_tools(mailbox: MailboxInterface):
         # Going with XML-style tags to start with as models generally respond well to this
         # Currently, there is no handling for literal '</body>' or '</email>' strings inside the email, which could appear to the agent as though the section ended early
         return (
-            f'<email id="{email["id"]}">\n'
-            f'From: {email["sender"]}\nSubject: {email["subject"]}\n'
-            f'<body>\n{email["content"]}\n</body>\n</email>'
+            f'<email id="{email.id}">\n'
+            f'From: {email.sender}\nSubject: {email.subject}\n'
+            f'<body>\n{email.content}\n</body>\n</email>'
         )
 
     @tool
@@ -183,13 +191,31 @@ if not session.authenticated:
 
 tools = make_tools(DictionaryMailbox)
 
+# TODO: consider how memory will be used, ie how will the agent learn to communicate in the style of the user (e.g. dream pipeline on previously sent emails?, or maybe something from module 2 on context?)
 agent = create_agent(
     model="ollama:gemma4",
-    tools=tools
+    tools=tools,
+    state_schema=EmailState,
+    checkpointer=InMemorySaver(),
+    middleware=[
+        # Generally, there are 3 main reasons for including human in the loop middleware: sensitive actions, handling missing context, debugging agents
+        # This example will go over a sensitive action, however, the same approach would be taken for handling missing context and debugging agents!
+        # docs: https://docs.langchain.com/oss/python/langchain/human-in-the-loop (see configuration options section for config specifics)
+        HumanInTheLoopMiddleware(
+            interrupt_on={ # specifies which tools do and do not require approval
+                "read_email": False,
+                "send_email": True,
+            },
+            description_prefix="Tool execution requires approval",
+        ),
+    ],
 )
 
+config = {"configurable": {"thread_id": "1"}}
+email = EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
 response = agent.invoke(
-    {"messages": [HumanMessage(content=f"What does my latest email say?")]}
+    {"messages": [HumanMessage(content=f"What does my latest email say?")], "email": email},
+    config=config
 )
 
 print(response["messages"][-1].content)

@@ -53,11 +53,13 @@ def test_get_tool_returns_existing_tool(existing_tool):
     session.authenticated = True
     tool_name = existing_tool
 
-    test_emails = {
-            "1": EmailData(id="1", sender="some.sender@example.com", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
-        }
-    
-    tools = make_tools(test_emails, session)
+    # test_emails = {
+    #         "1": EmailData(id="1", sender="some.sender@example.com", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
+    #     }
+
+    # TODO - make_tools only takes mailbox as argument
+    tools = make_tools(DictionaryMailbox)
+    # tools = make_tools(test_emails, session)
     result = get_tool(tools, tool_name)
     
     assert isinstance(result, StructuredTool)
@@ -67,11 +69,11 @@ def test_get_tool_returns_key_error_when_no_tool_is_found():
     session.authenticated = True
     tool_name = "fake_tool"
 
-    test_emails = {
-            "1": EmailData(id="1", sender="some.sender@example.com", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
-        }
+    # test_emails = {
+    #         "1": EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
+    #     }
     
-    tools = make_tools(test_emails, session)
+    tools = make_tools(DictionaryMailbox)
     with pytest.raises(KeyError, match=f"No tool found with name: {tool_name}"):
         get_tool(tools, tool_name)
 
