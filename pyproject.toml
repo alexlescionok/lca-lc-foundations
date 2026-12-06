@@ -33,6 +33,7 @@ dependencies = [
     "langchain-ollama>=1.1.0", # Need to add this in to use ollama, if any other model provider is used, the package needs to be added - you'll see that langchain-openai and langchain-anthropic are listed
     "langchain-deepseek>=1.1.1",
     "pytest>=9.2.0",
+    "pydantic[email]>=2.13.4",
 ]
 
 [build-system]

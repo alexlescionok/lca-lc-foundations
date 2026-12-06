@@ -1,9 +1,10 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, EmailStr
 from datetime import datetime, timezone
 from langchain.tools import tool, ToolRuntime
 from langchain_core.tools import StructuredTool
 import json
 import pytest
+from pprint import pprint
 from abc import ABC, abstractmethod
 from dotenv import load_dotenv
 
@@ -96,6 +97,17 @@ class EmailData(BaseModel):
 class EmailState(AgentState):
     email: EmailData
 
+class Reply(BaseModel):
+    to: EmailStr = Field(
+        description="The email of the recepient, e.g. some.recepient@example.com."
+    )
+    subject: str = Field(
+        description="The subject of the email reply, e.g. Regarding LangChain Academy."
+    )
+    body: str = Field(
+        description="The email reply body, e.g. Hi there, here is my reply. Many thanks, Alex."
+    )
+
 class MailboxInterface(ABC):
     """Interface for interacting with a mailbox."""
 
@@ -103,10 +115,12 @@ class MailboxInterface(ABC):
     def send_reply(self, to: str, subject: str, body: str) -> None:
         """Send an email reply to the sender."""
 
-class DictionaryMailbox(MailboxInterface):
-    def send_reply(self, to: str, subject: str, body: str) -> None:
-        # TODO
-        ...
+class LocalMailbox(MailboxInterface):
+    """Local mailbox implementation"""
+    def __init__(self) -> None:
+        self.replies: list[Reply] = []
+    def send_reply(self, reply: Reply) -> None:
+        self.replies.append(reply)
 
 def make_tools(mailbox: MailboxInterface):
     # TODO: require_auth will need to move out, as we will no longer check for session at the tool call level
@@ -131,8 +145,8 @@ def make_tools(mailbox: MailboxInterface):
         """Reply to the email you were asked to respond to. Recipient and
         subject are set automatically; only provide the body."""
         e = runtime.state["email"]
-        # TODO: add a function call for sending the email (event if it's just a dummy), e.g. mailbox.send_email
-        # mailbox.send_reply(to=e["sender"], subject=f"Re: {e['subject']}", body=body)
+        reply = Reply(to=e["sender"], subject=f"Re: {e['subject']}", body=body)
+        mailbox.send_reply(reply)
         return "Email sent."
 
     return [read_email, send_email]
@@ -179,43 +193,50 @@ Initial assumptions:
 # }
 
 
+def run_agent():
 
-### Read emails
-### TODO: write unit tests to assert that the agent calls the expected tools tool.
+    ### Read emails
+    ### TODO: write unit tests to assert that the agent calls the expected tools tool.
 
-session = Session()
-session.authenticated = True
+    session = Session()
+    session.authenticated = True
 
-if not session.authenticated:
-    raise PermissionError("Not authenticated.")
+    if not session.authenticated:
+        raise PermissionError("Not authenticated.")
 
-tools = make_tools(DictionaryMailbox)
+    tools = make_tools(LocalMailbox)
 
-# TODO: consider how memory will be used, ie how will the agent learn to communicate in the style of the user (e.g. dream pipeline on previously sent emails?, or maybe something from module 2 on context?)
-agent = create_agent(
-    model="ollama:gemma4",
-    tools=tools,
-    state_schema=EmailState,
-    checkpointer=InMemorySaver(),
-    middleware=[
-        # Generally, there are 3 main reasons for including human in the loop middleware: sensitive actions, handling missing context, debugging agents
-        # This example will go over a sensitive action, however, the same approach would be taken for handling missing context and debugging agents!
-        # docs: https://docs.langchain.com/oss/python/langchain/human-in-the-loop (see configuration options section for config specifics)
-        HumanInTheLoopMiddleware(
-            interrupt_on={ # specifies which tools do and do not require approval
-                "read_email": False,
-                "send_email": True,
-            },
-            description_prefix="Tool execution requires approval",
-        ),
-    ],
-)
+    # TODO: consider how memory will be used, ie how will the agent learn to communicate in the style of the user (e.g. dream pipeline on previously sent emails?, or maybe something from module 2 on context?)
+    agent = create_agent(
+        model="ollama:gemma4",
+        tools=tools,
+        state_schema=EmailState,
+        checkpointer=InMemorySaver(),
+        middleware=[
+            # Generally, there are 3 main reasons for including human in the loop middleware: sensitive actions, handling missing context, debugging agents
+            # This example will go over a sensitive action, however, the same approach would be taken for handling missing context and debugging agents!
+            # docs: https://docs.langchain.com/oss/python/langchain/human-in-the-loop (see configuration options section for config specifics)
+            HumanInTheLoopMiddleware(
+                interrupt_on={ # specifies which tools do and do not require approval
+                    "read_email": False,
+                    "send_email": True,
+                },
+                description_prefix="Tool execution requires approval",
+            ),
+        ],
+    )
 
-config = {"configurable": {"thread_id": "1"}}
-email = EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
-response = agent.invoke(
-    {"messages": [HumanMessage(content=f"What does my latest email say?")], "email": email},
-    config=config
-)
+    config = {"configurable": {"thread_id": "1"}}
+    email = EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi Alex, how is the langchain academy going? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat())
+    response = agent.invoke(
+        {"messages": [HumanMessage(content=f"Generate and send a response to the provided email.")], "email": email},
+        config=config
+    )
 
-print(response["messages"][-1].content)
+    pprint(response)
+    # pprint(response["messages"][-1].content)
+
+def __main__():
+    run_agent()
+
+__main__()

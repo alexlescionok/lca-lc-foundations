@@ -5,15 +5,23 @@ from email_agent import (
     Session,
     StructuredTool,
     EmailData,
-    DictionaryMailbox,
+    LocalMailbox,
     MailboxInterface,
     EmailState,
     AgentState,
+    Reply,
     make_tools,
     get_tool
 )
 import pytest
 from datetime import datetime, timezone
+
+from langchain.agents import create_agent
+from langchain.messages import AIMessage, HumanMessage, ToolCall
+from langchain.tools import tool
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langgraph.checkpoint.memory import InMemorySaver
+from langchain.agents.middleware import HumanInTheLoopMiddleware
 
 ### auth tests
 def test_authentication_implementations():
@@ -49,39 +57,85 @@ def test_session_is_true_once_authenticated():
 ### get_tool tests
 @pytest.mark.parametrize("existing_tool", [("read_email"), ("send_email")])
 def test_get_tool_returns_existing_tool(existing_tool):
-    session = Session()
-    session.authenticated = True
     tool_name = existing_tool
-
-    # test_emails = {
-    #         "1": EmailData(id="1", sender="some.sender@example.com", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
-    #     }
-
-    # TODO - make_tools only takes mailbox as argument
-    tools = make_tools(DictionaryMailbox)
-    # tools = make_tools(test_emails, session)
+    tools = make_tools(LocalMailbox)
     result = get_tool(tools, tool_name)
     
     assert isinstance(result, StructuredTool)
 
 def test_get_tool_returns_key_error_when_no_tool_is_found():
-    session = Session()
-    session.authenticated = True
     tool_name = "fake_tool"
-
-    # test_emails = {
-    #         "1": EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
-    #     }
-    
-    tools = make_tools(DictionaryMailbox)
+    tools = make_tools(LocalMailbox)
     with pytest.raises(KeyError, match=f"No tool found with name: {tool_name}"):
         get_tool(tools, tool_name)
 
-### read_email tests
+### mailbox tests
 def test_dictionary_mailbox_implementation():
-    instance = DictionaryMailbox()
-    assert issubclass(DictionaryMailbox, MailboxInterface)
+    instance = LocalMailbox()
+    assert issubclass(LocalMailbox, MailboxInterface)
     assert isinstance(instance, MailboxInterface)
+
+### send_email tests
+def test_dictionary_send_reply_adds_email_to_dict():
+    instance = LocalMailbox()
+    reply = Reply(to="test.recepient@example.com", subject="Test reply", body="Hi, this is a test reply.")
+    instance.send_reply(reply)
+    assert instance.replies[-1] == reply
+
+### langchain tests
+# GenericFakeChatModel does not implement bind_tools, which create_agent calls when you pass tools. 
+# Creating a FakeToolCallingModel Subclass so that bind_tools returns the model unchanged
+# See unit testing docs for reference: https://docs.langchain.com/oss/python/langchain/test/unit-testing
+class FakeToolCallingModel(GenericFakeChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+def test_agent_tool_calls():
+    fake_model = FakeToolCallingModel(messages=iter([
+        # Turn 1: the model calls the first tool
+        AIMessage(
+            content="",
+            tool_calls=[ToolCall(name="read_email", args={}, id="call_1")],
+        ),
+        # Turn 2: the model calls the second tool
+        AIMessage(
+            content="",
+            tool_calls=[ToolCall(name="send_email", args={'body': "Hi LangChain, It's going well, thanks for asking! It's challenging but very interesting. All the best to you too."}, id="call_1")],
+        ),
+    ]))
+
+    tools = make_tools(LocalMailbox)
+    agent = create_agent(
+        model=fake_model,
+        tools=tools,
+        state_schema=EmailState,
+        checkpointer=InMemorySaver(),
+        middleware=[
+            HumanInTheLoopMiddleware(
+                interrupt_on={ # specifies which tools do and do not require approval
+                    "read_email": False,
+                    "send_email": True,
+                },
+                description_prefix="Tool execution requires approval",
+            ),
+        ],
+    )
+    
+    email = EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi Alex, how is the langchain academy going? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat())
+    config = {"configurable": {"thread_id": "1"}}
+    result = agent.invoke(
+        {"messages": [HumanMessage(content="Generate and send a response to the provided email.")], "email": email},
+        config=config
+        )
+
+    tool_call_messages = [
+        m for m in result["messages"] if isinstance(m, AIMessage) and m.tool_calls
+    ]
+    assert "__interrupt__" in result
+    assert len(tool_call_messages) == 2
+    assert tool_call_messages[0].tool_calls[0]["name"] == "read_email"
+    assert tool_call_messages[1].tool_calls[0]["name"] == "send_email"
+
 
 # TODO: move test for authentication outside of tool
 # def test_read_emails_raises_permission_error_without_authentication():
