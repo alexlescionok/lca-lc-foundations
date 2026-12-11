@@ -117,6 +117,7 @@ class MailboxInterface(ABC):
 class LocalMailbox(MailboxInterface):
     """Local mailbox implementation"""
     def __init__(self) -> None:
+        self.unread_emails: list[EmailData] = []
         self.replies: list[Reply] = []
     def send_reply(self, reply: Reply) -> None:
         self.replies.append(reply)
@@ -199,6 +200,8 @@ def run_agent():
     print("Response before approval:")
     pprint(response_before_approval)
 
+    # Assumes the email is good and auto-approves (if auto-approval was actually set, then we would simply set "send_email": False,)
+    # TODO: add logic for saying yes or no, e.g. in the terminal to start with.
     response_after_approval = agent.invoke(
         Command( 
             resume={"decisions": [{"type": "approve"}]}

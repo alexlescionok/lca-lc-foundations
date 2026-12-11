@@ -76,7 +76,20 @@ def test_dictionary_mailbox_implementation():
     assert issubclass(LocalMailbox, MailboxInterface)
     assert isinstance(instance, MailboxInterface)
 
-### send_email tests
+def test_list_emails_returns_unread_emails():
+    instance = LocalMailbox()
+
+    assert len(instance.unread_emails) == 0
+
+    instance.unread_emails = [
+        EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi Alex, how is the langchain academy going? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat()),
+        EmailData(id="2", sender="some.sender2@example.com", subject="Test subject 2", content="Hi Alex, how is the langchain academy going 2? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat()),
+        EmailData(id="3", sender="some.sender3@example.com", subject="Test subject 3", content="Hi Alex, how is the langchain academy going 3? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat())
+    ]
+
+    assert len(instance.unread_emails) == 3
+    
+
 def test_dictionary_send_reply_adds_email_to_dict():
     instance = LocalMailbox()
     reply = Reply(to="test.recepient@example.com", subject="Test reply", body="Hi, this is a test reply.")
