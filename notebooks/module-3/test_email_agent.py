@@ -89,6 +89,7 @@ def test_list_emails_returns_unread_emails():
 
     assert len(instance.unread_emails) == 3
     
+# TODO: add test to assert that the responded to email is removed from unread_emails
 
 def test_dictionary_send_reply_adds_email_to_dict():
     instance = LocalMailbox()

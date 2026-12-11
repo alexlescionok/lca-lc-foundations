@@ -166,6 +166,10 @@ def run_agent():
         raise PermissionError("Not authenticated.")
 
     mailbox = LocalMailbox()
+    mailbox.unread_emails = [
+        EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi Alex, how is the langchain academy going? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat())
+    
+    ]
     tools = make_tools(mailbox)
 
     # TODO: consider how memory will be used, ie how will the agent learn to communicate in the style of the user (e.g. dream pipeline on previously sent emails?, or maybe something from module 2 on context?)
@@ -190,28 +194,27 @@ def run_agent():
 
     config = {"configurable": {"thread_id": str(random.randint(0, 100))}}
 
-    # TODO: this needs to point to existing emails elsewhere, e.g. a dict. Perhaps using a method in the mailbox instance for this.
-    email = EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi Alex, how is the langchain academy going? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat())
-    response_before_approval = agent.invoke(
-        {"messages": [HumanMessage(content=f"Generate and send a response to the provided email.")], "email": email},
-        config=config
-    )
+    for email in mailbox.unread_emails:
+        response_before_approval = agent.invoke(
+            {"messages": [HumanMessage(content=f"Generate and send a response to the provided email.")], "email": email},
+            config=config
+        )
 
-    print("Response before approval:")
-    pprint(response_before_approval)
+        print("Response before approval:")
+        pprint(response_before_approval)
 
-    # Assumes the email is good and auto-approves (if auto-approval was actually set, then we would simply set "send_email": False,)
-    # TODO: add logic for saying yes or no, e.g. in the terminal to start with.
-    response_after_approval = agent.invoke(
-        Command( 
-            resume={"decisions": [{"type": "approve"}]}
-        ), 
-        config=config
-    )
+        # Assumes the email is good and auto-approves (if auto-approval was actually set, then we would simply set "send_email": False,)
+        # TODO: add logic for saying yes or no, e.g. in the terminal to start with.
+        response_after_approval = agent.invoke(
+            Command( 
+                resume={"decisions": [{"type": "approve"}]}
+            ), 
+            config=config
+        )
 
-    print("Response after approval:")
-    pprint(response_after_approval)
-    print(mailbox.replies)
+        print("Response after approval:")
+        pprint(response_after_approval)
+        print(mailbox.replies)
 
 def __main__():
     run_agent()
