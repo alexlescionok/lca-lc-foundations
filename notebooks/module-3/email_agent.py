@@ -13,6 +13,9 @@ from langchain.messages import HumanMessage
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langgraph.types import Command
+
+import random
 
 load_dotenv()
 
@@ -34,19 +37,15 @@ Notes:
 - Can store emails in a list or dictionary for simplicity
 '''
 
-# from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-# from langchain.messages import AIMessage, ToolCall, HumanMessage
+### Email reading logic
+'''
+Email would be stored in a dictionary
+- The key would be the email id and the value would be the email content
+- The value would need to adhere to a specific pydantic model
 
-# model = GenericFakeChatModel(messages=iter([
-#     AIMessage(content="", tool_calls=[ToolCall(name="foo", args={"bar": "baz"}, id="call_1")]),
-#     AIMessage(content="Some content, like 'bar'")
-# ]))
-
-# print(model.invoke("hello"))
-# # AIMessage(content='', ..., tool_calls=[{'name': 'foo', 'args': {'bar': 'baz'}, 'id': 'call_1', 'type': 'tool_call'}])
-
-# print(model.invoke("hello again!"))
-
+Initial assumptions:
+- All the retrieved emails are unread!
+'''
 
 class UserCredentials(BaseModel):
     # TODO, add further validation here on the value of the UserCredentials, e.g. must be a JSON string with username/password, or PAT starting with a specific prefix.
@@ -112,7 +111,7 @@ class MailboxInterface(ABC):
     """Interface for interacting with a mailbox."""
 
     @abstractmethod
-    def send_reply(self, to: str, subject: str, body: str) -> None:
+    def send_reply(self, reply: Reply) -> None:
         """Send an email reply to the sender."""
 
 class LocalMailbox(MailboxInterface):
@@ -144,8 +143,8 @@ def make_tools(mailbox: MailboxInterface):
     def send_email(body: str, runtime: ToolRuntime) -> str:
         """Reply to the email you were asked to respond to. Recipient and
         subject are set automatically; only provide the body."""
-        e = runtime.state["email"]
-        reply = Reply(to=e["sender"], subject=f"Re: {e['subject']}", body=body)
+        email = runtime.state["email"]
+        reply = Reply(to=email.sender, subject=f"Re: {email.subject}", body=body)
         mailbox.send_reply(reply)
         return "Email sent."
 
@@ -157,54 +156,16 @@ def get_tool(tools: list, tool_name: str) -> StructuredTool:
         raise KeyError(f"No tool found with name: {tool_name}")
     return tool
 
-### Email reading logic
-'''
-Email would be stored in a dictionary
-- The key would be the email id and the value would be the email content
-- The value would need to adhere to a specific pydantic model
-
-Initial assumptions:
-- All the retrieved emails are unread!
-'''
-
-# ### To be replaced by below
-# def test_existing_email_id_returns_email_content():
-#     test_emails = {
-#         "1": EmailData(sender="some.sender@example.com", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
-#     }
-#     email_id = "1"
-
-#     result = read_email.func(test_emails, email_id)
-
-#     assert isinstance(result, EmailData)
-#     assert result.content == "Hi, this is some test content."
-
-# def test_email_is_of_instance_dict_email_data():
-#     test_emails = {
-#             "1": EmailData(sender="some.sender@example.com", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
-#         }
-    
-#     result = read_email.func(test_emails, email_id)
-#     assert isinstance(result, DictEmailData)
-
-### For later use with agent
-# emails = {
-#     "1": EmailData(sender="some.sender@example.com", content="Hi Alex, how's the langchain academy going? Best, Some Sender.", timestamp=datetime.now(timezone.utc).isoformat())
-# }
-
 
 def run_agent():
-
-    ### Read emails
-    ### TODO: write unit tests to assert that the agent calls the expected tools tool.
-
     session = Session()
     session.authenticated = True
 
     if not session.authenticated:
         raise PermissionError("Not authenticated.")
 
-    tools = make_tools(LocalMailbox)
+    mailbox = LocalMailbox()
+    tools = make_tools(mailbox)
 
     # TODO: consider how memory will be used, ie how will the agent learn to communicate in the style of the user (e.g. dream pipeline on previously sent emails?, or maybe something from module 2 on context?)
     agent = create_agent(
@@ -226,15 +187,28 @@ def run_agent():
         ],
     )
 
-    config = {"configurable": {"thread_id": "1"}}
+    config = {"configurable": {"thread_id": str(random.randint(0, 100))}}
+
+    # TODO: this needs to point to existing emails elsewhere, e.g. a dict. Perhaps using a method in the mailbox instance for this.
     email = EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi Alex, how is the langchain academy going? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat())
-    response = agent.invoke(
+    response_before_approval = agent.invoke(
         {"messages": [HumanMessage(content=f"Generate and send a response to the provided email.")], "email": email},
         config=config
     )
 
-    pprint(response)
-    # pprint(response["messages"][-1].content)
+    print("Response before approval:")
+    pprint(response_before_approval)
+
+    response_after_approval = agent.invoke(
+        Command( 
+            resume={"decisions": [{"type": "approve"}]}
+        ), 
+        config=config
+    )
+
+    print("Response after approval:")
+    pprint(response_after_approval)
+    print(mailbox.replies)
 
 def __main__():
     run_agent()

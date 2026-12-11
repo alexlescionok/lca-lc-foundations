@@ -22,6 +22,7 @@ from langchain.tools import tool
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langgraph.checkpoint.memory import InMemorySaver
 from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langgraph.types import Command
 
 ### auth tests
 def test_authentication_implementations():
@@ -90,7 +91,7 @@ class FakeToolCallingModel(GenericFakeChatModel):
     def bind_tools(self, tools, **kwargs):
         return self
 
-def test_agent_tool_calls():
+def test_agent_calls_expected_tools():
     fake_model = FakeToolCallingModel(messages=iter([
         # Turn 1: the model calls the first tool
         AIMessage(
@@ -104,7 +105,8 @@ def test_agent_tool_calls():
         ),
     ]))
 
-    tools = make_tools(LocalMailbox)
+    mailbox = LocalMailbox()
+    tools = make_tools(mailbox)
     agent = create_agent(
         model=fake_model,
         tools=tools,
@@ -136,38 +138,55 @@ def test_agent_tool_calls():
     assert tool_call_messages[0].tool_calls[0]["name"] == "read_email"
     assert tool_call_messages[1].tool_calls[0]["name"] == "send_email"
 
+def test_agent_stores_replies_after_responding_to_email():
+    fake_model = FakeToolCallingModel(messages=iter([
+        # Turn 1: the model calls the first tool
+        AIMessage(
+            content="",
+            tool_calls=[ToolCall(name="read_email", args={}, id="call_1")],
+        ),
+        # Turn 2: the model calls the second tool
+        AIMessage(
+            content="",
+            tool_calls=[ToolCall(name="send_email", args={'body': "Hi LangChain, It's going well, thanks for asking! It's challenging but very interesting. All the best to you too."}, id="call_1")],
+        ),
+        # Turn 3: the model confirms the email has been sent
+        AIMessage(
+            content="The email has been generated and sent.",
+            tool_calls=[],
+        ),
+    ]))
 
-# TODO: move test for authentication outside of tool
-# def test_read_emails_raises_permission_error_without_authentication():
-#     session = Session()
-#     tool_name = "read_emails"
-
-#     test_emails = {
-#                 "1": EmailData(id="1", sender="some.sender@example.com", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
-#             }
+    mailbox = LocalMailbox()
+    tools = make_tools(mailbox)
+    agent = create_agent(
+        model=fake_model,
+        tools=tools,
+        state_schema=EmailState,
+        checkpointer=InMemorySaver(),
+        middleware=[
+            HumanInTheLoopMiddleware(
+                interrupt_on={ # specifies which tools do and do not require approval
+                    "read_email": False,
+                    "send_email": True,
+                },
+                description_prefix="Tool execution requires approval",
+            ),
+        ],
+    )
     
-#     tools = make_tools(test_emails, session)
+    email = EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi Alex, how is the langchain academy going? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat())
+    config = {"configurable": {"thread_id": "1"}}
+    result = agent.invoke(
+        {"messages": [HumanMessage(content="Generate and send a response to the provided email.")], "email": email},
+        config=config
+        )
 
-#     read_emails = get_tool(tools, tool_name)
+    agent.invoke(
+            Command( 
+                resume={"decisions": [{"type": "approve"}]}
+            ), 
+            config=config
+        )
 
-#     with pytest.raises(PermissionError, match="Not authenticated."):
-#         read_emails.invoke({})
-
-# def test_read_emails_returns_expected_email_content():
-#     session = Session()
-#     session.authenticated = True
-    
-#     tool_name = "read_emails"
-
-#     test_emails = {
-#             "1": EmailData(sender="some.sender@example.com", content="Hi, this is some test content.", timestamp=datetime.now(timezone.utc).isoformat())
-#         }
-    
-#     tools = make_tools(test_emails, session)
-#     read_emails = get_tool(tools, tool_name)
-
-#     result = read_emails.invoke({})
-
-#     assert test_emails["1"].content in result
-
-#     # assert "email id" in result
+    assert len(mailbox.replies) == 1
