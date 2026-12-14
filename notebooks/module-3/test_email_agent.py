@@ -71,31 +71,43 @@ def test_get_tool_returns_key_error_when_no_tool_is_found():
         get_tool(tools, tool_name)
 
 ### mailbox tests
-def test_dictionary_mailbox_implementation():
+def test_local_mailbox_implementation():
     instance = LocalMailbox()
     assert issubclass(LocalMailbox, MailboxInterface)
     assert isinstance(instance, MailboxInterface)
 
-def test_list_emails_returns_unread_emails():
+def test_local_mailbox_returns_unread_emails():
     instance = LocalMailbox()
-
-    assert len(instance.unread_emails) == 0
-
-    instance.unread_emails = [
+    emails = [
         EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi Alex, how is the langchain academy going? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat()),
         EmailData(id="2", sender="some.sender2@example.com", subject="Test subject 2", content="Hi Alex, how is the langchain academy going 2? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat()),
         EmailData(id="3", sender="some.sender3@example.com", subject="Test subject 3", content="Hi Alex, how is the langchain academy going 3? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat())
     ]
+    for email in emails:
+        instance.add_email(email)
 
-    assert len(instance.unread_emails) == 3
-    
-# TODO: add test to assert that the responded to email is removed from unread_emails
+    unread_emails = instance.get_unread_emails()
+    assert len(unread_emails) == 3
+    assert unread_emails == emails
 
-def test_dictionary_send_reply_adds_email_to_dict():
+def test_local_mailbox_send_reply_stores_replies():
     instance = LocalMailbox()
-    reply = Reply(to="test.recepient@example.com", subject="Test reply", body="Hi, this is a test reply.")
+    reply = Reply(to="some.sender@example.com", subject="Test subject", body="Hi, this is a test reply.")
     instance.send_reply(reply)
     assert instance.replies[-1] == reply
+
+def test_local_mailbox_unread_email_is_removed_after_reply():
+    instance = LocalMailbox()
+    email = EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi Alex, how is the langchain academy going? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat())
+    instance.add_email(email)
+    unread_emails = instance.get_unread_emails()
+
+    reply = Reply(to="some.sender@example.com", subject="Test subject", body="Hi, this is a test reply.")
+    for unread_email in unread_emails:
+        instance.send_reply(reply)
+        instance.mark_email_as_read(unread_email)
+
+    assert len(instance.get_unread_emails()) == 0
 
 ### langchain tests
 # GenericFakeChatModel does not implement bind_tools, which create_agent calls when you pass tools. 

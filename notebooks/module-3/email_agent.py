@@ -111,14 +111,34 @@ class MailboxInterface(ABC):
     """Interface for interacting with a mailbox."""
 
     @abstractmethod
+    def get_unread_emails(self) -> list[EmailData]:
+        "Retrieve a list of unread emails"
+
+    @abstractmethod
+    def mark_email_as_read(self, email: EmailData) -> None:
+        "Mark provideed email as read"
+
+    @abstractmethod
     def send_reply(self, reply: Reply) -> None:
         """Send an email reply to the sender."""
 
 class LocalMailbox(MailboxInterface):
     """Local mailbox implementation"""
     def __init__(self) -> None:
-        self.unread_emails: list[EmailData] = []
+        self._unread_emails: list[EmailData] = []
         self.replies: list[Reply] = []
+    
+    def add_email(self, email: EmailData) -> None:
+        self._unread_emails.append(email)
+    
+    def get_unread_emails(self) -> list[EmailData]:
+        return list(self._unread_emails)
+    
+    # allowing users to mark email as read without checking if it has been replied to because we don't always want to send a reply!
+    # TODO: allow to mark email as read (ie .remove()) even if the email has already been removed to make it idempotent
+    def mark_email_as_read(self, email: EmailData) -> None:
+        self._unread_emails.remove(email)
+    
     def send_reply(self, reply: Reply) -> None:
         self.replies.append(reply)
 
