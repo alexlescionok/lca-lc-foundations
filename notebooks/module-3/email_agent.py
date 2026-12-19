@@ -143,10 +143,7 @@ class LocalMailbox(MailboxInterface):
         self.replies.append(reply)
 
 def make_tools(mailbox: MailboxInterface):
-    # TODO: require_auth will need to move out, as we will no longer check for session at the tool call level
-    # read_email will get receive the email via runtime
-    # send_email will be interrupted (by human-in-the-loop), therefore the session check must exist before the tool is called
-    
+
     @tool
     def read_email(runtime: ToolRuntime) -> str:
         """Read the email you were asked to respond to."""
@@ -177,19 +174,41 @@ def get_tool(tools: list, tool_name: str) -> StructuredTool:
         raise KeyError(f"No tool found with name: {tool_name}")
     return tool
 
+def make_demo_emails() -> list[EmailData]:
+    now = datetime.now(timezone.utc).isoformat()
+    return [
+        EmailData(
+            id="1",
+            sender="some.sender@example.com",
+            subject="Re LangChain academy",
+            content="Hi Alex, how is the LangChain academy going? All the best, LangChain.",
+            timestamp=now,
+        ),
+        EmailData(
+            id="2",
+            sender="some.sender@example.com",
+            subject="Re other LangChain courses",
+            content="Hi Alex, would you be interested in another LangChain academy course? All the best, LangChain.",
+            timestamp=now,
+        ),
+        EmailData(
+            id="3",
+            sender="some.sender@example.com",
+            subject="Re AI frameworks",
+            content="Hi Alex, what AI frameworks are you using currently to write AI agents? All the best, Some Sender.",
+            timestamp=now,
+        ),
+    ]
 
-def run_agent():
-    session = Session()
-    session.authenticated = True
-
+def run_agent(session: Session, mailbox: MailboxInterface, emails: list[EmailData] | None = None):
     if not session.authenticated:
         raise PermissionError("Not authenticated.")
+                              
+    for email in emails:
+        mailbox.add_email(email)
 
-    mailbox = LocalMailbox()
-    mailbox.unread_emails = [
-        EmailData(id="1", sender="some.sender@example.com", subject="Test subject", content="Hi Alex, how is the langchain academy going? All the best, LangChain.", timestamp=datetime.now(timezone.utc).isoformat())
-    
-    ]
+    unread_emails = mailbox.get_unread_emails()
+
     tools = make_tools(mailbox)
 
     # TODO: consider how memory will be used, ie how will the agent learn to communicate in the style of the user (e.g. dream pipeline on previously sent emails?, or maybe something from module 2 on context?)
@@ -212,9 +231,8 @@ def run_agent():
         ],
     )
 
-    config = {"configurable": {"thread_id": str(random.randint(0, 100))}}
-
-    for email in mailbox.unread_emails:
+    for email in unread_emails:
+        config = {"configurable": {"thread_id": str(random.randint(0, 100))}}
         response_before_approval = agent.invoke(
             {"messages": [HumanMessage(content=f"Generate and send a response to the provided email.")], "email": email},
             config=config
@@ -236,7 +254,10 @@ def run_agent():
         pprint(response_after_approval)
         print(mailbox.replies)
 
+# Local
 def __main__():
-    run_agent()
+    session = Session()
+    session.authenticated = True
+    run_agent(session, LocalMailbox(), make_demo_emails())
 
 __main__()
